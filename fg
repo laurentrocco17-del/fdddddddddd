@@ -1,0 +1,278 @@
+task.spawn(function()
+    local PC = _G.PC or getgenv().PC
+    if not PC then return end
+
+    local Players = PC.Players
+    local LP = PC.LP
+    local RS = PC.RS
+    local T = PC.T
+    local cfg = PC.cfg
+    local Workspace = game:GetService("Workspace")
+    local VirtualInputManager = game:GetService("VirtualInputManager")
+    local Random = Random.new()
+
+    cfg.reworkedRage = cfg.reworkedRage or false
+    cfg.rrPinWait = cfg.rrPinWait or 0.15
+    cfg.rrVoidTime = cfg.rrVoidTime or 0.25
+    cfg.rrSettle = cfg.rrSettle or 0.15
+
+    local autoWeapons = {
+        "Assault Rifle","Burst Rifle","Minigun","Flamethrower",
+        "Energy Rifle","Paintball Gun","Permafrost","Distortion","Wildcat",
+        "Uzi","Energy Pistols","Handgun","Spray","Slingshot"
+    }
+    local semiWeapons = {
+        "Shotgun","Sniper","Crossbow","Bow","RPG","Grenade Launcher",
+        "Revolver","Shorty","Exogun","Flare Gun","Warper"
+    }
+
+    local function getHRP()
+        local c = LP.Character
+        return c and c:FindFirstChild("HumanoidRootPart")
+    end
+    local function getHum()
+        local c = LP.Character
+        return c and c:FindFirstChildOfClass("Humanoid")
+    end
+    local function getViewModel()
+        local vms = Workspace:FindFirstChild("ViewModels")
+        local fp = vms and vms:FindFirstChild("FirstPerson")
+        if not fp then return nil end
+        for _, m in ipairs(fp:GetChildren()) do
+            if m:IsA("Model") and string.find(m.Name, LP.Name, 1, true) then return m end
+        end
+        return nil
+    end
+    local function getWeaponName()
+        local vm = getViewModel()
+        if not vm then return nil end
+        local parts = {}
+        for part in string.gmatch(vm.Name, "[^%-]+") do
+            table.insert(parts, part:match("^%s*(.-)%s*$"))
+        end
+        if #parts >= 3 then return parts[2] end
+        return vm.Name
+    end
+    local function classify(name)
+        if not name then return "unknown" end
+        local l = string.lower(name)
+        for _, w in ipairs(autoWeapons) do
+            if string.find(l, string.lower(w), 1, true) then return "auto" end
+        end
+        for _, w in ipairs(semiWeapons) do
+            if string.find(l, string.lower(w), 1, true) then return "semi" end
+        end
+        return "unknown"
+    end
+    local function getTargetRoot(p)
+        if not p then return nil end
+        local c = p.Character
+        if not c then return nil end
+        local h = c:FindFirstChildOfClass("Humanoid")
+        if h and h.Health <= 0 then return nil end
+        return c:FindFirstChild("HumanoidRootPart")
+    end
+    local function getNearest()
+        local hrp = getHRP()
+        if not hrp then return nil end
+        local best, bd = nil, math.huge
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then
+                local r = getTargetRoot(p)
+                if r then
+                    local d = (r.Position - hrp.Position).Magnitude
+                    if d < bd then best, bd = p, d end
+                end
+            end
+        end
+        return best
+    end
+    local function absoluteHit()
+        local m = LP:GetMouse()
+        pcall(function() if m.Button1Down then m.Button1Down:Fire() end end)
+        pcall(function() if m.Button2Down then m.Button2Down:Fire() end end)
+    end
+    local function getCenter()
+        local cam = Workspace.CurrentCamera
+        local v = cam and cam.ViewportSize or Vector2.new(1920,1080)
+        return math.floor(v.X/2), math.floor(v.Y/2)
+    end
+    local function mouseDown()
+        local x,y = getCenter()
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+    end
+    local function mouseUp()
+        local x,y = getCenter()
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+    end
+    local function realClick()
+        mouseDown()
+        task.wait(0.08)
+        mouseUp()
+        absoluteHit()
+    end
+
+    local saved = {}
+    local function lockHum()
+        local h = getHum()
+        if not h or saved.locked then return end
+        saved.locked = true
+        saved.ws, saved.jp, saved.ar = h.WalkSpeed, h.JumpPower, h.AutoRotate
+        h.WalkSpeed = 0; h.JumpPower = 0; h.AutoRotate = false
+    end
+    local function unlockHum()
+        if not saved.locked then return end
+        local h = getHum()
+        if h then
+            h.WalkSpeed = saved.ws or 16
+            h.JumpPower = saved.jp or 50
+            h.AutoRotate = saved.ar ~= false
+        end
+        saved.locked = false
+    end
+
+    local function pingAdjust()
+        local base = cfg.rrSettle or 0.15
+        local ok, ping = pcall(function() return LP:GetNetworkPing() end)
+        if ok and ping then
+            if ping > 0.08 then return base + 0.1 end
+            if ping > 0.04 then return base + 0.05 end
+        end
+        return base
+    end
+
+    local pinActive, pinTarget = false, nil
+    RS.Stepped:Connect(function()
+        if not pinActive or not pinTarget then return end
+        local hrp = getHRP()
+        local thrp = getTargetRoot(pinTarget)
+        if not hrp or not thrp then return end
+        pcall(function()
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            hrp.CFrame = thrp.CFrame
+        end)
+    end)
+
+    local function doVoid()
+        local hrp = getHRP()
+        if not hrp then return end
+        local f = cfg.voidForce or 500000
+        local function r()
+            local m = Random:NextNumber(f * 0.7, f)
+            return Random:NextInteger(0,1) == 0 and -m or m
+        end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        hrp.Velocity = Vector3.new(r(), Random:NextNumber(f*0.7, f), r())
+        hrp.RotVelocity = Vector3.new(
+            Random:NextNumber(-10000,10000),
+            Random:NextNumber(-10000,10000),
+            Random:NextNumber(-10000,10000)
+        )
+    end
+
+    local function voidBurst(dur)
+        pinActive = false
+        pinTarget = nil
+        local t0 = tick()
+        while tick() - t0 < dur and cfg.reworkedRage do
+            doVoid()
+            absoluteHit()
+            RS.Heartbeat:Wait()
+        end
+    end
+
+    local function settlePin(target)
+        pinTarget = target
+        pinActive = true
+        local deadline = tick() + pingAdjust()
+        while tick() < deadline do
+            RS.Stepped:Wait()
+            local thrp = getTargetRoot(target)
+            if not thrp then break end
+        end
+    end
+
+    local rageLoopRunning = false
+    local function rageLoop()
+        if rageLoopRunning then return end
+        rageLoopRunning = true
+
+        task.spawn(function()
+            while cfg.reworkedRage do
+                local hum = getHum()
+                if hum and hum.Health > 0 then
+                    local target = getNearest()
+                    if target then
+                        local tHum = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+                        if tHum then
+                            lockHum()
+                            local kind = classify(getWeaponName())
+
+                            if kind == "semi" then
+                                voidBurst(cfg.rrVoidTime)
+                                if not cfg.reworkedRage then break end
+                                task.wait(cfg.rrPinWait)
+                                if not (tHum and tHum.Health > 0) then unlockHum(); task.wait(0.1); continue end
+                                settlePin(target)
+                                realClick()
+                                task.wait(0.08)
+                                pinActive = false; pinTarget = nil
+                                task.wait(0.05)
+                            else
+                                settlePin(target)
+                                while tHum.Health > 0 and target.Character and cfg.reworkedRage do
+                                    realClick()
+                                    task.wait(0.1)
+                                    tHum = target.Character:FindFirstChildOfClass("Humanoid")
+                                end
+                                pinActive = false; pinTarget = nil
+                            end
+                            unlockHum()
+                        end
+                    end
+                end
+                task.wait(0.1)
+            end
+
+            pinActive = false
+            pinTarget = nil
+            unlockHum()
+            rageLoopRunning = false
+        end)
+    end
+
+    local combatPage = nil
+    for _, k in ipairs({"combatScroll", "pgCombat", "pgRage"}) do
+        if PC[k] then combatPage = PC[k]; break end
+    end
+    if not combatPage then return end
+
+    local baseY = 4
+    for _, c in ipairs(combatPage:GetChildren()) do
+        if c:IsA("GuiObject") and c.Visible then
+            local bottom = c.Position.Y.Offset + c.Size.Y.Offset
+            if bottom > baseY then baseY = bottom end
+        end
+    end
+    baseY = baseY + 8
+
+    PC.mkHeader(combatPage, baseY, "REWORKED RAGE")
+    PC.btnReworkedRage = PC.mkBtn(combatPage, baseY + 28, 1, 0, "REWORKED RAGE: OFF", false)
+
+    PC.btnReworkedRage.MouseButton1Click:Connect(function()
+        cfg.reworkedRage = not cfg.reworkedRage
+        PC.btnReworkedRage.Text = "REWORKED RAGE: " .. (cfg.reworkedRage and "ON" or "OFF")
+        PC.btnReworkedRage.BackgroundColor3 = cfg.reworkedRage and T.accent or T.panel2
+        PC.btnReworkedRage.TextColor3 = cfg.reworkedRage and T.bg or T.text
+        if cfg.reworkedRage then rageLoop() end
+    end)
+
+    if cfg.reworkedRage then
+        PC.btnReworkedRage.Text = "REWORKED RAGE: ON"
+        PC.btnReworkedRage.BackgroundColor3 = T.accent
+        PC.btnReworkedRage.TextColor3 = T.bg
+        rageLoop()
+    end
+end)
